@@ -1,0 +1,119 @@
+version: '3.8'
+
+services:
+  db:
+    image: pgvector/pgvector:pg15
+    container_name: welfare_db
+    restart: always
+    environment:
+      POSTGRES_USER: ${DB_USER:-postgres}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-postgres_password}
+      POSTGRES_DB: ${DB_NAME:-welfare_db}
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ../database/init.sql:/docker-entrypoint-initdb.d/init.sql
+    networks:
+      - welfare_network
+
+  redis:
+    image: redis:7-alpine
+    container_name: welfare_redis
+    restart: always
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    networks:
+      - welfare_network
+
+  web:
+    build:
+      context: ../backend
+      dockerfile: Dockerfile
+    container_name: welfare_backend
+    restart: always
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+    volumes:
+      - ../backend:/backend
+    ports:
+      - "8000:8000"
+    environment:
+      - DATABASE_URL=postgresql://postgres:postgres_password@db:5432/welfare_db
+      - REDIS_URL=redis://redis:6379/0
+      - OPENAI_API_KEY=${OPENAI_API_KEY}
+      - MPESA_CONSUMER_KEY=${MPESA_CONSUMER_KEY}
+      - MPESA_CONSUMER_SECRET=${MPESA_CONSUMER_SECRET}
+      - WHATSAPP_TOKEN=${WHATSAPP_TOKEN}
+      - WHATSAPP_VERIFY_TOKEN=${WHATSAPP_VERIFY_TOKEN}
+      - JWT_SECRET=${JWT_SECRET:-supersecretjwtkey1234567890!}
+    depends_on:
+      - db
+      - redis
+    networks:
+      - welfare_network
+
+  celery_worker:
+    build:
+      context: ../backend
+      dockerfile: Dockerfile
+    container_name: welfare_celery_worker
+    restart: always
+    command: celery -A app.workers.celery_app worker --loglevel=info
+    volumes:
+      - ../backend:/backend
+    environment:
+      - DATABASE_URL=postgresql://postgres:postgres_password@db:5432/welfare_db
+      - REDIS_URL=redis://redis:6379/0
+      - OPENAI_API_KEY=${OPENAI_API_KEY}
+      - MPESA_CONSUMER_KEY=${MPESA_CONSUMER_KEY}
+      - MPESA_CONSUMER_SECRET=${MPESA_CONSUMER_SECRET}
+      - WHATSAPP_TOKEN=${WHATSAPP_TOKEN}
+      - JWT_SECRET=${JWT_SECRET:-supersecretjwtkey1234567890!}
+    depends_on:
+      - db
+      - redis
+    networks:
+      - welfare_network
+
+  celery_beat:
+    build:
+      context: ../backend
+      dockerfile: Dockerfile
+    container_name: welfare_celery_beat
+    restart: always
+    command: celery -A app.workers.celery_app beat --loglevel=info
+    volumes:
+      - ../backend:/backend
+    environment:
+      - DATABASE_URL=postgresql://postgres:postgres_password@db:5432/welfare_db
+      - REDIS_URL=redis://redis:6379/0
+      - JWT_SECRET=${JWT_SECRET:-supersecretjwtkey1234567890!}
+    depends_on:
+      - db
+      - redis
+    networks:
+      - welfare_network
+
+  nginx:
+    image: nginx:alpine
+    container_name: welfare_nginx
+    restart: always
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ../nginx/default.conf:/etc/nginx/conf.d/default.conf
+    depends_on:
+      - web
+    networks:
+      - welfare_network
+
+networks:
+  welfare_network:
+    driver: bridge
+
+volumes:
+  postgres_data:
+  redis_data:
