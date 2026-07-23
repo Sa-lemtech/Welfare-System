@@ -151,7 +151,7 @@ class SecurityRBACInterceptor:
             audit_record = AuditLog(
                 user_id=context.user_id,
                 member_id=context.member_id,
-                timestamp=datetime.now(timezone.utc),
+                timestamp=datetime.now(timezone.utc).replace(tzinfo=None),
                 action=f"AI_TOOL_CALL:{intent}:{tool_name}",
                 previous_value=None,
                 new_value=json.dumps({
@@ -169,3 +169,4 @@ class SecurityRBACInterceptor:
             await db.flush()
         except Exception as e:
             logger.error(f"Failed writing audit trail log: {e}")
+            await db.rollback()
